@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 JETSON_SCRIPT = ROOT / "scripts" / "start-jetson.sh"
+BRIDGE_ENTRYPOINT = ROOT / "scripts" / "jetson-bridge-entrypoint.sh"
 WINDOWS_SCRIPT = ROOT / "scripts" / "start-jetson.ps1"
 POWERSHELL = shutil.which("powershell.exe") or shutil.which("powershell")
 BASH = shutil.which("bash") or Path(r"C:\Program Files\Git\bin\bash.exe")
@@ -39,6 +40,28 @@ def _run(command: list[str], *, env: dict[str, str] | None = None) -> subprocess
         capture_output=True,
         timeout=15,
         check=False,
+    )
+
+
+def _run_with_fake_path(
+    script: Path,
+    arguments: list[str],
+    *,
+    fake_bin: Path,
+    env: dict[str, str],
+) -> subprocess.CompletedProcess[str]:
+    prepared_env = env.copy()
+    prepared_env["FAKE_BIN"] = _bash_path(fake_bin)
+    return _run(
+        [
+            str(BASH),
+            "-c",
+            'PATH="$FAKE_BIN:$PATH"; export PATH; exec /bin/sh "$@"',
+            "fake-path-runner",
+            _bash_path(script),
+            *arguments,
+        ],
+        env=prepared_env,
     )
 
 
@@ -72,6 +95,164 @@ class _HealthHandler(BaseHTTPRequestHandler):
 
 
 class ServiceLauncherTests(unittest.TestCase):
+    def test_bridge_entrypoint_preserves_dangling_by_id_and_bridge_arguments(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix=".bridge-entrypoint-test-", dir=ROOT
+        ) as directory:
+            temporary = Path(directory)
+            fake_bin = temporary / "bin"
+            fake_bin.mkdir()
+            link_log = temporary / "ln.log"
+            python_log = temporary / "python.log"
+            fake_ln = fake_bin / "ln"
+            fake_python = fake_bin / "python"
+            fake_ln.write_text(
+                "#!/bin/sh\n"
+                'printf \'%s\\n\' "$@" > "$FAKE_LN_LOG"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            fake_python.write_text(
+                "#!/bin/sh\n"
+                'printf \'%s\\n\' "$@" > "$FAKE_PYTHON_LOG"\n'
+                "exit 23\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            os.chmod(fake_ln, 0o755)
+            os.chmod(fake_python, 0o755)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "FAKE_BIN": _bash_path(fake_bin),
+                    "FAKE_LN_LOG": _bash_path(link_log),
+                    "FAKE_PYTHON_LOG": _bash_path(python_log),
+                    "USAC_SERIAL_DEVICE": (
+                        "/dev/serial/by-id/usb-Texas_Instruments_MSP430-USB_Example_"
+                        "0123456789abcdef0123456789abcdef-if00"
+                    ),
+                }
+            )
+
+            result = _run_with_fake_path(
+                BRIDGE_ENTRYPOINT,
+                [
+                    "--config",
+                    "/etc/usac/runtime.toml",
+                    "--confirm-external-vpwr-7v",
+                ],
+                fake_bin=fake_bin,
+                env=env,
+            )
+
+            self.assertEqual(result.returncode, 23, result.stderr)
+            self.assertEqual(
+                link_log.read_text(encoding="utf-8").splitlines(),
+                [
+                    "-sfn",
+                    "/host-dev/serial/by-id/usb-Texas_Instruments_MSP430-USB_Example_"
+                    "0123456789abcdef0123456789abcdef-if00",
+                    "/dev/tuss4470",
+                ],
+            )
+            self.assertEqual(
+                python_log.read_text(encoding="utf-8").splitlines(),
+                [
+                    "-m",
+                    "usac_runtime.bridge_cli",
+                    "--config",
+                    "/etc/usac/runtime.toml",
+                    "--confirm-external-vpwr-7v",
+                ],
+            )
+
+    def test_bridge_entrypoint_rejects_unstable_or_escaping_paths(self) -> None:
+        for device in (
+            "/dev/ttyACM0",
+            "/tmp/ttyACM0",
+            "/dev/serial/by-id/../ttyACM0",
+            "/dev/serial/by-id/nested/device",
+        ):
+            with self.subTest(device=device), tempfile.TemporaryDirectory(
+                prefix=".bridge-entrypoint-test-", dir=ROOT
+            ) as directory:
+                temporary = Path(directory)
+                fake_bin = temporary / "bin"
+                fake_bin.mkdir()
+                command_log = temporary / "commands.log"
+                for name in ("ln", "python"):
+                    fake = fake_bin / name
+                    fake.write_text(
+                        "#!/bin/sh\n"
+                        'printf \'%s\\n\' "$0 $*" >> "$FAKE_COMMAND_LOG"\n',
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                    os.chmod(fake, 0o755)
+                env = os.environ.copy()
+                env.update(
+                    {
+                        "FAKE_BIN": _bash_path(fake_bin),
+                        "FAKE_COMMAND_LOG": _bash_path(command_log),
+                        "USAC_SERIAL_DEVICE": device,
+                    }
+                )
+
+                result = _run_with_fake_path(
+                    BRIDGE_ENTRYPOINT, [], fake_bin=fake_bin, env=env
+                )
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("USAC_SERIAL_DEVICE", result.stderr)
+                self.assertFalse(command_log.exists())
+
+    def test_bridge_entrypoint_requires_a_configured_device_path(self) -> None:
+        env = os.environ.copy()
+        env.pop("USAC_SERIAL_DEVICE", None)
+
+        result = _run([str(BASH), _bash_path(BRIDGE_ENTRYPOINT)], env=env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("USAC_SERIAL_DEVICE", result.stderr)
+
+    def test_bridge_entrypoint_maps_the_configured_stable_alias(self) -> None:
+        with tempfile.TemporaryDirectory(
+            prefix=".bridge-entrypoint-test-", dir=ROOT
+        ) as directory:
+            temporary = Path(directory)
+            fake_bin = temporary / "bin"
+            fake_bin.mkdir()
+            link_log = temporary / "ln.log"
+            fake_ln = fake_bin / "ln"
+            fake_ln.write_text(
+                "#!/bin/sh\n"
+                'printf \'%s\\n\' "$@" > "$FAKE_LN_LOG"\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            fake_python = fake_bin / "python"
+            fake_python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
+            os.chmod(fake_ln, 0o755)
+            os.chmod(fake_python, 0o755)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "FAKE_BIN": _bash_path(fake_bin),
+                    "FAKE_LN_LOG": _bash_path(link_log),
+                    "USAC_SERIAL_DEVICE": "/dev/tuss4470",
+                }
+            )
+
+            result = _run_with_fake_path(
+                BRIDGE_ENTRYPOINT, [], fake_bin=fake_bin, env=env
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                link_log.read_text(encoding="utf-8").splitlines(),
+                ["-sfn", "/host-dev/tuss4470", "/dev/tuss4470"],
+            )
+
     def test_jetson_launcher_requires_explicit_7v_confirmation(self) -> None:
         result = _run([str(BASH), _bash_path(JETSON_SCRIPT)])
 

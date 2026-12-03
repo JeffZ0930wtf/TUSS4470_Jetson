@@ -176,6 +176,7 @@ class ProjectLayoutTests(unittest.TestCase):
             "scripts/test-firmware-burst-plan.ps1",
             "scripts/test-firmware-capture-schedule.ps1",
             "scripts/verify-jetson-hil.py",
+            "scripts/jetson-bridge-entrypoint.sh",
             "scripts/check-env.ps1",
             "scripts/check-env.sh",
             "scripts/bootstrap-dev.ps1",
@@ -432,7 +433,7 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertIn("--backend\n      - bridge", compose)
         self.assertNotRegex(compose + dockerfile, r"usac_runtime\.m[0-6]")
 
-    def test_jetson_compose_maps_device_and_separate_host_storage(self) -> None:
+    def test_jetson_compose_uses_dynamic_device_view_and_separate_host_storage(self) -> None:
         compose = (ROOT / "deploy/compose.jetson.yaml").read_text(encoding="utf-8")
 
         self.assertIn("/var/lib/tuss4470/core", compose)
@@ -444,11 +445,26 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertIn("/var/lib/tuss4470/bridge/spool", compose)
         self.assertIn("/var/lib/usac/database", compose)
         self.assertIn("/var/lib/usac/spool", compose)
-        self.assertIn("/dev/tuss4470", compose)
+        self.assertNotIn("    devices:", compose)
+        self.assertNotIn("privileged: true", compose)
+        self.assertIn("device_cgroup_rules:\n      - 'c 166:* rw'", compose)
+        self.assertIn("source: /dev\n        target: /host-dev\n        read_only: true", compose)
+        self.assertIn(
+            "source: ../scripts/jetson-bridge-entrypoint.sh\n"
+            "        target: /usr/local/bin/jetson-bridge-entrypoint.sh\n"
+            "        read_only: true",
+            compose,
+        )
+        self.assertIn('USAC_SERIAL_DEVICE: "${USAC_SERIAL_DEVICE:-}"', compose)
         self.assertIn("--core-host\n      - core", compose)
         self.assertIn("--core-port\n      - \"8765\"", compose)
         self.assertIn("${USAC_CORE_IMAGE:-tuss4470-acquisition-core:1.1.3}", compose)
-        self.assertIn('entrypoint: ["python", "-m", "usac_runtime.bridge_cli"]', compose)
+        self.assertIn(
+            'entrypoint: ["/bin/sh", "/usr/local/bin/jetson-bridge-entrypoint.sh"]',
+            compose,
+        )
+        self.assertIn("--confirm-external-vpwr-7v", compose)
+        self.assertEqual(compose.count("restart: unless-stopped"), 2)
         self.assertNotIn("      - serve\n", compose)
         self.assertIn("--backend\n      - bridge", compose)
 

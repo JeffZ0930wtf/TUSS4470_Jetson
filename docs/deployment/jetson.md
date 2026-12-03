@@ -58,7 +58,7 @@ Bridge pending=0，最终设备状态为 `NORMAL / IDLE`。该实机证据仅覆
 
 | 项目 | Jetson 宿主机 | 容器内 |
 |---|---|---|
-| LaunchPad USB CDC | `/dev/ttyACM0` 或 udev 稳定别名 | bridge：`/dev/tuss4470` |
+| LaunchPad USB CDC | 核对过的 `/dev/serial/by-id/...`；也可用稳定别名 `/dev/tuss4470` | bridge：`/dev/tuss4470` |
 | bridge spool | `/var/lib/tuss4470/bridge/spool` | bridge：`/var/lib/usac/spool` |
 | core SQLite | `/var/lib/tuss4470/core` | core：`/var/lib/usac/database` |
 | bridge→core | Compose 私有网络 | `core:8765` |
@@ -71,32 +71,37 @@ bridge 和 core 不共享可写目录。bridge 只拥有串口、协议校验和
 不得根据 `/dev/ttyACM0`、`ttyACM1` 或 `ttyACM2` 的编号推断哪个端口是采集
 固件。实机重启已经观察到 `MSP430-USB Example` 从 `ttyACM2` 变为
 `ttyACM0`，而两个 `MSP Tools Driver` 调试端口占用其余编号。必须同时核对
-产品名和本板 32 位小写十六进制序列号。
+产品名和本板 32 位小写十六进制序列号。启动脚本会选择唯一匹配的
+`MSP430-USB Example` `by-id` 路径；手动运行 Compose 时，`USAC_SERIAL_DEVICE` 必须设置为
+核对过的完整 by-id 路径，也可设置为已配置的稳定 `/dev/tuss4470` udev 别名。裸
+`/dev/ttyACM*`、路径穿越和其他路径会被容器入口拒绝；变量未设置时，Bridge 会快速报错。
+稳定别名必须是相对指向 `/dev` 内设备节点的标准 udev 链接；入口保留别名链，不会固定到某个 `ttyACM` 编号。
 
-先用 `udevadm info --attribute-walk --name=/dev/ttyACM0` 核对实际设备的 `idVendor` 和 32 位小写十六进制 USB 序列号。随后可创建 `/etc/udev/rules.d/99-tuss4470.rules`：
+先用 `udevadm info --attribute-walk --name=/dev/ttyACM0` 核对实际设备的 `idVendor` 和 32 位小写十六进制 USB 序列号。需要创建 `/dev/tuss4470` udev 别名时，可使用 `/etc/udev/rules.d/99-tuss4470.rules`：
 
 ```udev
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2047", ATTRS{idProduct}=="0300", ATTRS{serial}=="替换为本板32位小写序列号", SYMLINK+="tuss4470", GROUP="dialout", MODE="0660"
 ```
 
-不得照抄占位序列号。规则加载后重新插拔设备，并确认 `/dev/tuss4470` 指向预期的 `/dev/ttyACM*`。
-
-不创建 udev 别名时，也可把 Compose 变量直接设为经过核对的 `by-id` 路径：
+不得照抄占位序列号。规则加载后重新插拔设备，并确认 `/dev/tuss4470` 指向预期设备。推荐仍用精确 by-id 路径：
 
 ```sh
 export USAC_SERIAL_DEVICE=/dev/serial/by-id/usb-Texas_Instruments_MSP430-USB_Example_<本板32位小写十六进制序列号>-if00
-docker compose -f deploy/compose.jetson.yaml up -d --force-recreate bridge
 ```
 
-`devices` 映射在容器创建时确定。修改变量或设备枚举顺序后，仅重启旧容器不会
-更新映射，必须重建 bridge 容器；core 和两个持久目录不需要因此重建或删除。
+Bridge 将宿主 `/dev` 以只读方式挂到 `/host-dev`，入口按配置建立容器内
+`/dev/tuss4470` 链接；不再使用固定 `devices` 映射，也不因 USB 重新枚举而改动 Core。
+`c 166:* rw` 允许 Bridge 容器访问主机上所有 major 166 字符设备（包括所有 ACM 串口）的
+读写权限。只读挂载限制对设备目录视图的修改，不会撤销 cgroup 规则授予的字符设备读写权限。
+该规则用于允许容器访问运行中出现的设备节点，见 [Docker 的动态设备说明](https://docs.docker.com/reference/cli/docker/container/run/#using-dynamically-created-devices---device-cgroup-rule)。
+这比映射一个节点更宽，只应在受信任的 Bridge 容器中使用。
 
 ## 启动前提
 
 1. 宿主目录已创建且运行用户可写。
 2. J2=TX、J3=RX、R12 已移除，J1=8 nF、J4=6.8 nF。
 3. VPWR 7 V 的极性、限流和实测电压已人工确认，并在供电稳定后按过一次 S3 `RST`；仅 USB 供电时不得传入 `--confirm-external-vpwr-7v`。
-4. `USAC_SERIAL_DEVICE` 指向实际的 `/dev/ttyACM*` 或 `/dev/tuss4470`。
+4. `USAC_SERIAL_DEVICE` 指向核对过的 `/dev/serial/by-id/...` 路径，或已配置的稳定 `/dev/tuss4470` 别名。
 
 `compose.jetson.yaml` 中的确认参数只解除主机侧启动门禁，并不会主动产生 Burst；实际激励仍需经过配置读回、VDRV_READY、故障状态和固件安全状态机。
 
@@ -125,6 +130,20 @@ docker compose -f deploy/compose.jetson.yaml up -d --force-recreate bridge
 5. 就绪后退出，不持续监控，也不应用配置、采集或产生 Burst。
 
 失败诊断默认写入 `/var/lib/tuss4470/launcher/start-failure-*.log`。可通过 `USAC_SERIAL_DEVICE`、`USAC_CORE_DATA_DIR`、`USAC_BRIDGE_SPOOL_DIR`、`USAC_LAUNCHER_LOG_DIR` 和 `USAC_READY_TIMEOUT_SECONDS` 覆盖路径或等待时间。
+
+Bridge 使用现有串口重连循环处理 USB 拔插，重新枚举后仍从稳定路径恢复连接。掉线期间
+不会自动重发采集任务或配置 Apply；操作员需要确认重连和设备状态，再手动提交新操作。
+Docker 的 `unless-stopped` 会恢复意外退出或主机重启后的服务；执行 `stop` 或 `down` 后仍保持
+停止，需显式启动。恢复时按现场目标镜像启动 Core，再执行 Bridge-only 命令；若 `down` 已删除
+容器，先按“仅网页变更：切换与回退”中的镜像命令恢复 Core。现场使用网页候选 Core 时，不要用
+默认启动器恢复，因为它会切回正式 Core 镜像。更新 Compose 配置时也只部署 Bridge，以保留现场
+可能正在运行的网页候选 Core 镜像：
+
+```sh
+USAC_SERIAL_DEVICE='/dev/serial/by-id/usb-Texas_Instruments_MSP430-USB_Example_<本板32位小写十六进制序列号>-if00' \
+USAC_CORE_IMAGE=tuss4470-acquisition-core:1.1.3 \
+  docker compose -p deploy -f deploy/compose.jetson.yaml up -d --no-deps --no-build bridge
+```
 
 `VDRV_READY` 是固件在复位、配置或采集检查时保存的状态，不是页面每次刷新时对 VPWR 的实时测量。因此启动确认必须包含供电稳定后的 S3 `RST`；脚本退出后若 7 V 再掉电，本版不会持续监控或立即更新页面状态。
 
