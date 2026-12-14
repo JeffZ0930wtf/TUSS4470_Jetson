@@ -30,14 +30,14 @@
 static volatile uint8_t capture_complete;
 static volatile uint8_t capture_burst_complete;
 static volatile uint16_t capture_trigger_sample_index;
+static volatile uint8_t capture_burst_periods_remaining;
+static usac_burst_plan_t capture_burst_plan;
 #ifdef USAC_ENABLE_ACQUISITION
 static volatile uint16_t capture_pretrigger_target;
-static volatile uint8_t capture_burst_periods_remaining;
 static uint8_t capture_active;
 static uint8_t capture_aux_flags;
 static uint8_t capture_trigger_source;
 static uint32_t capture_sync_timeout_ms;
-static usac_burst_plan_t capture_burst_plan;
 static volatile uint32_t capture_ta0_epoch;
 static volatile uint16_t capture_event_sample_interval;
 static volatile uint8_t capture_event_flags;
@@ -204,6 +204,17 @@ static void finish_sync_pin(uint8_t trigger_source)
         P2OUT &= (uint8_t)~SYNC_MASTER_OUTPUT_BIT;
     }
 }
+#endif
+
+static void prime_io2_clock(uint16_t compare)
+{
+    /* Keep P2.5 on GPIO-high. Only mode 0 directly sets the output latch
+     * (SLAU208Q Table 17-6). Selecting reset/set in the same write could
+     * expose a low latch on mux handoff, before the first CCR2 match. */
+    TA2CCR2 = compare;
+    TA2CCTL2 = OUT;
+    TA2CCTL2 = OUTMOD_7 | OUT;
+}
 
 static void configure_burst_outputs(const usac_burst_plan_t *plan)
 {
@@ -215,14 +226,23 @@ static void configure_burst_outputs(const usac_burst_plan_t *plan)
     TA2CCTL0 = CCIE;
     TA2CCTL1 = 0u;
     TA2CCTL2 = 0u;
+    capture_burst_periods_remaining = plan->timer_periods;
     if ((plan->action_flags & USAC_BURST_USE_IO1_TIMER) != 0u) {
         TA2CCR1 = plan->io1_fall_tick;
         TA2CCR2 = plan->io2_rise_tick;
         TA2CCTL1 = OUTMOD_7 | OUT;
         TA2CCTL2 = OUTMOD_3;
     } else {
-        TA2CCR2 = (uint16_t)(plan->period_ticks / 2u);
-        TA2CCTL2 = OUTMOD_7 | OUT;
+        prime_io2_clock(plan->io2_compare[0]);
+        /* F5529 Table 9-10: DMA trigger 6 is TA2CCR2.CCIFG, with CCIE
+         * clear. Each falling edge loads one word for the NEXT period.
+         * Unlike a period ISR, DMA can inhibit the next fall even while
+         * the CPU is servicing the pretrigger interrupt. */
+        DMACTL1 = DMA2TSEL_6;
+        __data16_write_addr((uintptr_t)&DMA2SA, (uintptr_t)plan->io2_compare);
+        __data16_write_addr((uintptr_t)&DMA2DA, (uintptr_t)&TA2CCR2);
+        DMA2SZ = plan->timer_periods;
+        DMA2CTL = DMASRCINCR_3 | DMADSTINCR_0 | DMAEN;
     }
 }
 
@@ -240,7 +260,6 @@ static void start_burst_outputs(void)
     }
     TA2CTL = TASSEL_2 | MC_1 | TACLR;
 }
-#endif
 #ifndef USAC_ADC_DMA_DIAGNOSTIC
 /* DMA0SZ reloads its programmed block size after a completed block transfer.
  * Preserve completion explicitly so reporting does not mistake that reload for
@@ -280,17 +299,24 @@ static uint8_t snapshot_is_safe(
         (vdrv_ctrl == TUSS4470_SAFE_VDRV_CTRL));
 }
 
-static void restore_io2_high_and_stop_timers(void)
+static void stop_burst_outputs(void)
 {
+    /* Clearing CCTL2 while it owns the pin would create another falling
+     * edge. Hand both pins back to the high GPIO latches first. */
+    P2OUT |= TUSS_IO1_BIT | TUSS_IO2_BIT;
+    P2SEL &= (uint8_t)~(TUSS_IO1_BIT | TUSS_IO2_BIT);
     TA2CTL = TACLR;
+    DMA2CTL = 0u;
+    DMACTL1 = 0u;
+    P2DIR |= TUSS_IO1_BIT | TUSS_IO2_BIT;
     TA2CCTL0 = 0u;
     TA2CCTL1 = 0u;
     TA2CCTL2 = 0u;
-    /* Disconnect both possible timer outputs before restoring safe-high.
-     * This also terminates IO_MODE 2 with both pins high as required. */
-    P2SEL &= (uint8_t)~(TUSS_IO1_BIT | TUSS_IO2_BIT);
-    P2OUT |= TUSS_IO1_BIT | TUSS_IO2_BIT;
-    P2DIR |= TUSS_IO1_BIT | TUSS_IO2_BIT;
+}
+
+static void restore_io2_high_and_stop_timers(void)
+{
+    stop_burst_outputs();
     TA0CCTL4 = 0u;
 #ifdef USAC_ENABLE_ACQUISITION
     if (capture_active != 0u) {
@@ -349,8 +375,8 @@ uint8_t usac_platform_run_io2_loopback(
 
     TA2CTL = TACLR;
     TA2CCR0 = (uint16_t)(burst_period_ticks - 1u);
-    TA2CCR2 = (uint16_t)(burst_period_ticks / 2u);
-    TA2CCTL2 = OUTMOD_7 | OUT;
+    TA2CCTL0 = 0u;
+    prime_io2_clock((uint16_t)(burst_period_ticks / 2u));
 
     saved_status = __get_SR_register();
     __disable_interrupt();
@@ -362,21 +388,8 @@ uint8_t usac_platform_run_io2_loopback(
     P2SEL |= TUSS_IO2_BIT;
     TA2CTL = TASSEL_2 | MC_1 | TACLR;
     started = 1u;
-    /* Switching a pin from GPIO to OUTMOD_7 may create one transition before
-     * the compare output reaches its periodic state. Wait for and discard one
-     * such settling edge; only the following eight edges are evidence. */
-    while ((TA0CCTL4 & CCIFG) == 0u) {
-        if ((uint16_t)(TA0R - start_tick) > LOOPBACK_TIMEOUT_TICKS) {
-            report->result_flags |= USAC_LOOPBACK_TIMEOUT;
-            break;
-        }
-    }
-    /* Timer_A only considers a captured value consumed after CCR is read.
-     * Read the discarded startup value before clearing its flags so the first
-     * evidence edge cannot be reported as a capture overflow. */
-    (void)TA0CCR4;
-    TA0CCTL4 &= (uint16_t)~(CCIFG | COV);
-    start_tick = TA0R;
+    /* The first two falls delimit Pulse=1. A mux edge or COV here must
+     * invalidate the measurement even when the later periods are stable. */
     for (index = 0u; index < USAC_LOOPBACK_EDGE_COUNT; ++index) {
         while ((TA0CCTL4 & CCIFG) == 0u) {
             if ((uint16_t)(TA0R - start_tick) > LOOPBACK_TIMEOUT_TICKS) {
@@ -448,6 +461,8 @@ static uint8_t prepare_adc_dma_capture_path(void)
     TB0CTL = TBCLR;
     DMA0CTL = 0u;
     DMA1CTL = 0u;
+    DMA2CTL = 0u;
+    DMACTL1 = 0u;
     DMACTL0 = 0u;
     ADC12CTL0 = 0u;
     while ((ADC12CTL1 & ADC12BUSY) != 0u) {
@@ -615,20 +630,19 @@ uint8_t usac_platform_capture_once(
     }
 
 #ifdef USAC_ENABLE_ACQUISITION
-    if (capture_active != 0u) {
-        configure_burst_outputs(&capture_burst_plan);
-    } else
+    if (capture_active == 0u)
 #endif
     {
-        P2OUT |= TUSS_IO2_BIT;
-        P2DIR |= TUSS_IO2_BIT;
-        P2SEL &= (uint8_t)~TUSS_IO2_BIT;
-        TA2CTL = TACLR;
-        TA2CCR0 = (uint16_t)(burst_period_ticks - 1u);
-        TA2CCR2 = (uint16_t)(burst_period_ticks / 2u);
-        TA2CCTL0 = CCIE;
-        TA2CCTL2 = OUTMOD_7 | OUT;
+        /* The fixed D10x4 entry point shares the same finite clock. */
+        if (!usac_burst_plan_build(3u, 1u, burst_period_ticks,
+                (uint32_t)(USAC_CAPTURE_SAMPLE_COUNT -
+                    USAC_CAPTURE_DEFAULT_PRETRIGGER_COUNT) * sample_interval_ticks,
+                &capture_burst_plan)) {
+            stop_capture_hardware();
+            return 0u;
+        }
     }
+    configure_burst_outputs(&capture_burst_plan);
 
     TB0CTL = TBCLR;
     /* Keep CCR0 solely as the 5 us period boundary. TB0.1 rises at CCR1=1
@@ -737,17 +751,10 @@ void __attribute__((interrupt(DMA_VECTOR))) DMA_ISR(void)
         case DMAIV_DMA1IFG:
 #ifdef USAC_ENABLE_ACQUISITION
             capture_trigger_sample_index = capture_pretrigger_target;
-            if (capture_active != 0u) {
-                start_burst_outputs();
-            } else {
-                P2SEL |= TUSS_IO2_BIT;
-                TA2CTL = TASSEL_2 | MC_1 | TACLR;
-            }
 #else
             capture_trigger_sample_index = USAC_CAPTURE_DEFAULT_PRETRIGGER_COUNT;
-            P2SEL |= TUSS_IO2_BIT;
-            TA2CTL = TASSEL_2 | MC_1 | TACLR;
 #endif
+            start_burst_outputs();
             break;
         default:
             stop_capture_hardware();
@@ -820,21 +827,17 @@ void __attribute__((interrupt(TIMER0_A1_VECTOR))) TIMER0_A1_ISR(void)
 
 void __attribute__((interrupt(TIMER2_A0_VECTOR))) TIMER2_A0_ISR(void)
 {
-#ifdef USAC_ENABLE_ACQUISITION
-    if ((capture_active != 0u) &&
-        (capture_burst_periods_remaining > 1u)) {
+    uint8_t completed;
+    if (capture_burst_periods_remaining > 1u) {
         --capture_burst_periods_remaining;
         return;
     }
-#endif
-    TA2CTL = TACLR;
-    TA2CCTL0 = 0u;
-    TA2CCTL1 = 0u;
-    TA2CCTL2 = 0u;
-    P2SEL &= (uint8_t)~(TUSS_IO1_BIT | TUSS_IO2_BIT);
-    P2OUT |= TUSS_IO1_BIT | TUSS_IO2_BIT;
-    P2DIR |= TUSS_IO1_BIT | TUSS_IO2_BIT;
-    capture_burst_complete = 1u;
+    /* CCR0 provides bounded cleanup even on DMA failure. Only a completed
+     * last transfer proves that the closing fall ran in a clocked mode. */
+    completed = (uint8_t)((capture_burst_plan.io_mode == 2u) ||
+        (((DMA2CTL & DMAEN) == 0u) && (TA2CCR2 == USAC_IO2_NO_COMPARE)));
+    stop_burst_outputs();
+    capture_burst_complete = completed;
 }
 
 #ifdef USAC_ENABLE_ACQUISITION
@@ -878,7 +881,6 @@ uint8_t usac_platform_capture(
     }
     prepare_sync_pin(trigger_source);
     capture_pretrigger_target = config->pretrigger_count;
-    capture_burst_periods_remaining = pulse_count;
     capture_aux_flags = config->aux_flags;
     capture_trigger_source = trigger_source;
     capture_sync_timeout_ms = sync_timeout_ms;

@@ -11,14 +11,19 @@
 #define USAC_BURST_USE_IO1_TIMER 0x04u
 #define USAC_BURST_USE_IO2_TIMER 0x08u
 #define USAC_BURST_NONOVERLAP 0x10u
+#define USAC_IO2_NO_COMPARE 0xFFFFu
 
 typedef struct {
     uint8_t io_mode;
     uint8_t pulse_count;
     uint8_t action_flags;
+    uint8_t timer_periods;
     uint16_t period_ticks;
     uint16_t io1_fall_tick;
     uint16_t io2_rise_tick;
+    /* One DMA word per IO2 fall, including the closing fall for 63 pulses.
+     * Mode 2 uses the complementary pair above and never arms this table. */
+    uint16_t io2_compare[64];
 } usac_burst_plan_t;
 
 /* Returns false unless the request is a finite 1..63-pulse Burst whose timer

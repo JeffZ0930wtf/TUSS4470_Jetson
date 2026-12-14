@@ -22,8 +22,9 @@ $requiredPatterns = @(
     @{ Pattern = 'TA0CCTL4\s*=\s*CM_2\s*\|\s*CCIS_0\s*\|\s*SCS\s*\|\s*CAP'; Label = 'TA0CCR4 falling-edge capture' },
     @{ Pattern = '#define\s+LOOPBACK_TIMEOUT_TICKS\s+2400u'; Label = '100 us SMCLK timeout' },
     @{ Pattern = 'index\s*<\s*USAC_LOOPBACK_EDGE_COUNT'; Label = 'finite eight-edge loop' },
-    @{ Pattern = 'while\s*\(\(TA0CCTL4\s*&\s*CCIFG\)\s*==\s*0u\)[\s\S]*?TA0CCTL4\s*&=\s*\(uint16_t\)~\(CCIFG\s*\|\s*COV\);[\s\S]*?for\s*\(index\s*=\s*0u'; Label = 'one startup edge discarded before eight evidence edges' },
-    @{ Pattern = 'TA2CTL\s*=\s*TACLR;[\s\S]*?P2SEL\s*&=[\s\S]*?P2OUT\s*\|=\s*TUSS_IO2_BIT'; Label = 'timer stop and GPIO-high restore' },
+    @{ Pattern = 'TA2CCTL2\s*=\s*OUT;\s*TA2CCTL2\s*=\s*OUTMOD_7\s*\|\s*OUT;'; Label = 'preload high in output mode 0 before selecting reset/set' },
+    @{ Pattern = 'usac_platform_run_io2_loopback\([\s\S]*?prime_io2_clock\([\s\S]*?P2SEL\s*\|=\s*TUSS_IO2_BIT;'; Label = 'loopback uses production IO2 preload before handoff' },
+    @{ Pattern = 'P2OUT\s*\|=\s*TUSS_IO1_BIT\s*\|\s*TUSS_IO2_BIT;\s*P2SEL\s*&=[^;]+;\s*TA2CTL\s*=\s*TACLR;'; Label = 'handoff to high GPIO precedes timer reset' },
     @{ Pattern = 'tuss4470_force_safe\(bus\)[\s\S]*?read_safety_snapshot'; Label = 'pre-test Standby/Hi-Z gate' },
     @{ Pattern = 'restore_io2_high_and_stop_timers\(\);[\s\S]*?tuss4470_force_safe\(bus\)'; Label = 'post-test safe closure' }
 )
@@ -40,18 +41,19 @@ if (($captureArm -lt 0) -or ($startTickRead -lt 0) -or
     ($preStartFlagClear -lt 0) -or ($preStartFlagClear -gt $startTickRead)) {
     throw 'loopback must clear stale TA0CCR4 flags after arming capture and before starting evidence timing'
 }
-$settlingStart = $platform.IndexOf('Switching a pin from GPIO to OUTMOD_7')
+$timerStart = $platform.IndexOf('TA2CTL = TASSEL_2 | MC_1 | TACLR;', $startTickRead)
 $evidenceLoop = $platform.IndexOf(
-    'for (index = 0u; index < USAC_LOOPBACK_EDGE_COUNT;', $settlingStart)
-if (($settlingStart -lt 0) -or ($evidenceLoop -lt 0)) {
-    throw 'loopback settling/evidence phase boundary is missing'
+    'for (index = 0u; index < USAC_LOOPBACK_EDGE_COUNT;', $startTickRead)
+if (($timerStart -lt 0) -or ($evidenceLoop -lt $timerStart)) {
+    throw 'loopback must start the timer before recording the first edge'
 }
-$settlingBlock = $platform.Substring($settlingStart, $evidenceLoop - $settlingStart)
-if ($settlingBlock -match 'USAC_LOOPBACK_COV_SEEN') {
-    throw 'COV from the explicitly discarded startup phase must not contaminate evidence flags'
+$startup = $platform.Substring($startTickRead, $evidenceLoop - $startTickRead)
+if ($startup -match 'TA0CCR4|TA0CCTL4') {
+    throw 'the first captured falling edge and overflow flags must not be discarded'
 }
-if ($settlingBlock -notmatch 'TA0CCR4') {
-    throw 'discarded startup capture must read TA0CCR4 before the next capture'
+if (($platform -notmatch 'report->capture_ticks\[index\]\s*=\s*TA0CCR4;') -or
+    ($platform -notmatch 'USAC_LOOPBACK_COV_SEEN')) {
+    throw 'all eight samples must include overflow evidence'
 }
 if ($platform -match 'P2OUT\s*&=\s*[^;]*TUSS_IO2_BIT') {
     throw 'loopback must not drive IO2 low through a GPIO write'

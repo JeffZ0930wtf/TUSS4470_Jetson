@@ -59,7 +59,11 @@ $requiredPatterns = @(
     @{ Pattern = 'DMA1SZ\s*=\s*USAC_CAPTURE_DEFAULT_PRETRIGGER_COUNT'; Label = 'DMA1 hardware pretrigger count' },
     @{ Pattern = 'DMA0DA[\s\S]*?g_usac_capture_waveform'; Label = 'DMA0 writes directly to unique waveform buffer' },
     @{ Pattern = 'DMA1DA[\s\S]*?pretrigger_sink'; Label = 'DMA1 counts without a second sample buffer' },
-    @{ Pattern = 'case\s+DMAIV_DMA1IFG:[\s\S]*?TA2CTL\s*=\s*TASSEL_2\s*\|\s*MC_1\s*\|\s*TACLR'; Label = 'DMA1 completion starts finite Burst timer' },
+    @{ Pattern = 'case\s+DMAIV_DMA1IFG:[^}]*?start_burst_outputs\(\);'; Label = 'DMA1 completion starts the shared finite Burst path' },
+    @{ Pattern = 'start_burst_outputs\(void\)[\s\S]*?P2SEL\s*\|=\s*TUSS_IO2_BIT;[\s\S]*?TA2CTL\s*=\s*TASSEL_2\s*\|\s*MC_1\s*\|\s*TACLR'; Label = 'IO2 mux precedes Timer_A2 startup' },
+    @{ Pattern = 'prime_io2_clock\(plan->io2_compare\[0\]\);[\s\S]*?DMACTL1\s*=\s*DMA2TSEL_6;[\s\S]*?&DMA2SA,\s*\(uintptr_t\)plan->io2_compare[\s\S]*?&DMA2DA,\s*\(uintptr_t\)&TA2CCR2[\s\S]*?DMA2SZ\s*=\s*plan->timer_periods;\s*DMA2CTL\s*=\s*DMASRCINCR_3\s*\|\s*DMADSTINCR_0\s*\|\s*DMAEN;'; Label = 'one DMA2 word per IO2 falling edge, final compare disabled in hardware' },
+    @{ Pattern = 'TIMER2_A0_ISR\(void\)[\s\S]*?DMA2CTL\s*&\s*DMAEN[\s\S]*?TA2CCR2\s*==\s*USAC_IO2_NO_COMPARE[\s\S]*?stop_burst_outputs\(\);'; Label = 'clocked Burst requires final DMA transfer before reporting success' },
+    @{ Pattern = 'stop_burst_outputs\(void\)[\s\S]*?TA2CTL\s*=\s*TACLR;\s*DMA2CTL\s*=\s*0u;\s*DMACTL1\s*=\s*0u;'; Label = 'end and abort disable IO2 DMA' },
     @{ Pattern = 'capture_dma0_completed\s*=\s*0u'; Label = 'DMA0 completion evidence reset before capture' },
     @{ Pattern = 'case\s+DMAIV_DMA0IFG:[\s\S]*?capture_dma0_completed\s*=\s*1u[\s\S]*?capture_complete\s*=\s*1u'; Label = 'DMA0 ISR records exact completion evidence' },
     @{ Pattern = 'if\s*\(capture_dma0_completed\s*!=\s*0u\)[\s\S]*?report->dma_remaining\s*=\s*0u[\s\S]*?report->captured_samples\s*=\s*USAC_CAPTURE_SAMPLE_COUNT'; Label = 'completed DMA block reports 2048 samples and zero remaining' }

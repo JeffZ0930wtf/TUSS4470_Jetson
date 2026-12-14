@@ -111,6 +111,14 @@ The simulator enforces the configuration boundary without touching hardware.
 Real supply, VDRV_READY, SPI readback, fault, and Burst gates are enforced by
 the deployed firmware state machine.
 
+The [IO2 timing candidate](adr/0006-adc-dma-timer-trigger.md) also checks the
+available window before starting a capture. For `N = BURST_PULSE` and period
+`P = burst_period_ticks`, `(2048 - pretrigger_count) * sample_interval_ticks`
+must exceed `(N + 1) * P` in modes 0, 1 and 3 to include the closing falling
+edge and return to idle. Mode 2 still requires more than `N * P` ticks.
+The device rejects a short window without transmitting. This check does not
+change the pulse count on the wire or the 2048-sample frame layout.
+
 ## Deterministic simulator
 
 The simulator accepts HELLO, SET_CONFIG, GET_CONFIG, and CAPTURE_ONCE. A valid

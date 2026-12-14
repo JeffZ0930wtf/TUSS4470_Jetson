@@ -586,6 +586,14 @@ static int test_acquisition_loopback_evaluation_requires_exact_stable_edges(void
     CHECK(report.minimum_interval_ticks == 50u);
     CHECK(report.maximum_interval_ticks == 50u);
 
+    /* A long first interval (82 rather than 50 clocks) must fail even when
+     * all six subsequent intervals agree with the configured period. */
+    report.capture_ticks[0] = 68u;
+    usac_loopback_evaluate(&report, 50u);
+    CHECK((report.result_flags & USAC_LOOPBACK_INTERVAL_MISMATCH) != 0u);
+    CHECK(report.maximum_interval_ticks == 82u);
+    report.capture_ticks[0] = 100u;
+
     report.capture_ticks[4] = 302u;
     usac_loopback_evaluate(&report, 50u);
     CHECK((report.result_flags & USAC_LOOPBACK_INTERVAL_MISMATCH) != 0u);
