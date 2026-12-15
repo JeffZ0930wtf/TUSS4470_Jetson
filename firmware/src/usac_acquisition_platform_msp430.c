@@ -449,6 +449,16 @@ static void stop_capture_hardware(void)
     restore_io2_high_and_stop_timers();
 }
 
+/* BOOSTXL PGA_VOUT on header pin 2 goes to LaunchPad P6.5/A5.
+ * Both paths call this with ADC12ENC clear. Channel A5 still converts
+ * into slot 0, so the DMA and diagnostic readers stay on ADC12MEM0. */
+static inline void select_vout_input(void)
+{
+    P6DIR &= (uint8_t)~BIT5;
+    P6SEL |= BIT5;
+    ADC12MCTL0 = ADC12SREF_0 | ADC12INCH_5;
+}
+
 #ifndef USAC_ADC_DMA_DIAGNOSTIC
 static uint8_t prepare_adc_dma_capture_path(void)
 {
@@ -474,12 +484,10 @@ static uint8_t prepare_adc_dma_capture_path(void)
     ADC12IE = 0u;
     ADC12IFG = 0u;
 
-    P6DIR &= (uint8_t)~BIT0;
-    P6SEL |= BIT0;
     ADC12CTL1 = ADC12SHP | ADC12SHS_3 | ADC12SSEL_3 | ADC12DIV_5 |
                 ADC12CONSEQ_2;
     ADC12CTL2 = ADC12RES_2;
-    ADC12MCTL0 = ADC12SREF_0 | ADC12INCH_0;
+    select_vout_input();
     ADC12CTL0 = ADC12SHT0_0 | ADC12ON;
 
     /* DMARMWDIS is TI's DMA4 erratum workaround for the 20-bit source and
@@ -546,14 +554,12 @@ uint8_t usac_platform_capture_once(
     }
 #endif
 
-    P6DIR &= (uint8_t)~BIT0;
-    P6SEL |= BIT0;
     ADC12CTL0 &= (uint16_t)~ADC12ENC;
     ADC12CTL0 = ADC12SHT0_0 | ADC12ON;
     ADC12CTL1 = ADC12SHP | ADC12SHS_0 | ADC12SSEL_3 | ADC12DIV_5 |
                 ADC12CONSEQ_0;
     ADC12CTL2 = ADC12RES_2;
-    ADC12MCTL0 = ADC12SREF_0 | ADC12INCH_0;
+    select_vout_input();
 
     ADC12CTL0 |= ADC12ENC | ADC12SC;
     while (((ADC12IFG & ADC12IFG0) == 0u) && (wait_count != 0ul)) {

@@ -41,7 +41,12 @@ $requiredPatterns = @(
     @{ Pattern = '#define\s+USAC_CAPTURE_SAMPLE_COUNT\s+2048u'; Label = '2048 sample constant' },
     @{ Pattern = '#define\s+USAC_CAPTURE_DEFAULT_PRETRIGGER_COUNT\s+64u'; Label = '64 sample pretrigger constant' },
     @{ Pattern = 'g_usac_capture_waveform\s*\[\s*USAC_CAPTURE_SAMPLE_COUNT\s*\]\s*__attribute__\s*\(\(section\("\.noinit"\)\)\)'; Label = 'DMA waveform bypasses pre-main BSS clearing' },
-    @{ Pattern = 'P6SEL\s*\|=\s*BIT0'; Label = 'P6.0/A0 analog input' },
+    # SLAU822A Fig. 23 and SLAU533D Fig. 41: header 2 is P6.5/A5.
+    @{ Pattern = 'select_vout_input\(void\)\s*\{\s*P6DIR\s*&=\s*\(uint8_t\)~BIT5;\s*P6SEL\s*\|=\s*BIT5;\s*ADC12MCTL0\s*=\s*ADC12SREF_0\s*\|\s*ADC12INCH_5;'; Label = 'VOUT pin 2 must select P6.5/A5 in conversion slot 0' },
+    @{ Pattern = 'ADC12CONSEQ_2;\s*ADC12CTL2\s*=\s*ADC12RES_2;\s*select_vout_input\(\);'; Label = 'repeated ADC capture uses VOUT' },
+    @{ Pattern = 'ADC12CONSEQ_0;\s*ADC12CTL2\s*=\s*ADC12RES_2;\s*select_vout_input\(\);'; Label = 'single diagnostic conversion uses VOUT' },
+    @{ Pattern = '&DMA0SA,\s*\(uintptr_t\)&ADC12MEM0\)'; Label = 'waveform DMA reads conversion slot 0' },
+    @{ Pattern = '&DMA1SA,\s*\(uintptr_t\)&ADC12MEM0\)'; Label = 'pretrigger DMA reads conversion slot 0' },
     @{ Pattern = 'ADC12SHS_3'; Label = 'TB0.1 ADC trigger' },
     @{ Pattern = 'TB0CCR0\s*=\s*\(uint16_t\)\(sample_interval_ticks\s*-\s*1u\)'; Label = 'Timer_B period equals one sample interval' },
     @{ Pattern = 'TB0CCR1\s*=\s*1u'; Label = 'TB0.1 compare creates an early trigger edge' },
