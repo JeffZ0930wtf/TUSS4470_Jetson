@@ -119,6 +119,10 @@ accesses hardware. Flashing is deliberately separate:
 Run it only after physically switching external VPWR off. The script invokes
 TI DSLite but sends no serial command and cannot request a Burst.
 
+With USB on Jetson, follow the [remote backup, flash and rollback procedure](docs/deployment/jetson.md#在-jetson-上备份与刷写-msp430f5529).
+Switch off external VPWR and stop Bridge first. Verify flash contents and
+application USB enumeration separately.
+
 ## Run on Windows
 
 To operate the Jetson-hosted real system from Windows, first confirm external

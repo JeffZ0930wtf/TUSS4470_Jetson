@@ -139,6 +139,9 @@ firmware/build/release/tuss4470-acquisition-fw-0.2.0.2.elf
 只有在物理断开外部 VPWR 后才能传入该确认参数。刷写脚本调用 TI DSLite，
 不发送串口命令，也不能请求 Burst。
 
+USB 接在 Jetson 时，可通过 SSH 使用[远程备份、刷写与回退流程](docs/deployment/jetson.md#在-jetson-上备份与刷写-msp430f5529)。
+操作前必须关闭外部 7 V 并停止 Bridge。固件回读和应用串口恢复要分别检查。
+
 ## Windows 使用
 
 在 Windows 操作 Jetson 实机时，先确认外部 VPWR 为 7 V，并在供电稳定后按

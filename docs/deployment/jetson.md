@@ -4,6 +4,82 @@
 
 本文档说明 V1 超声采集子模块在 Jetson 宿主机和容器内的设备、网络与持久目录边界，解决“哪些配置属于宿主机、哪些路径属于容器”的问题。它适用于 V1 的部署、启动、停止、网页候选版切换与回退；协议与安全边界分别以 `docs/protocol.md` 和 V1 已知限制为准。完整真实证据不放入 Git。
 
+## 在 Jetson 上备份与刷写 MSP430F5529
+
+本节适用于 USB 留在 Jetson 上的 MSP-EXP430F5529LP。通过 SSH 在宿主机调用
+[烧录入口](../../scripts/flash-jetson.sh)，[读写程序](../../scripts/jetson_flash.py)
+在临时容器运行。调试器和应用串口是两个接口。通过 USB 序列号选中 eZ-FET
+的 `if00`，不依赖易变的 `ttyACM` 编号。不要传采集设备 ID。
+
+### 准备工具与镜像
+
+Jetson 使用已配置的 x86-64 QEMU/binfmt 和 Docker。使用
+[TI 官方 3.11.0.001 开发包](https://software-dl.ti.com/msp430/msp430_public_sw/mcu/msp430/MSPDS/3_11_0_001/index_FDS.html)
+的 Linux 64 位库，匹配此板的 eZ-FET。3.15 版在这块板返回版本冲突。
+脚本不会升级调试器。容器禁用网络，映射选定的调试串口和对应的只读 USB
+描述符节点。工具不装入 Core、Bridge 或系统 Python。
+
+首次使用时，在 Jetson 创建工具目录，把同一提交中的 `scripts/flash-jetson.sh` 和
+`scripts/jetson_flash.py` 复制到该目录。首次准备需要能下载 TI 包和项目固定摘要的
+AMD64 镜像。自检不访问板卡。保留下载缓存和镜像后，正常刷写不需要外网。
+
+```bash
+cd ~/workspace/TUSS4470_verification/jetson-flash
+bash flash-jetson.sh --setup
+ls -l /dev/serial/by-id/*MSP_Tools_Driver*if00
+```
+
+在 Windows 已通过离线门禁的工作树运行以下命令。只使用首个加载地址为
+`0x4400` 的正式 HEX，主闪存范围为 `0x4400–0x243FF`。脚本拒绝长度不符、
+复位向量无效或哈希不符的镜像。不要直接使用包含 RAM 范围的归档 HEX。
+
+```powershell
+$tool = (Get-ChildItem .tools\msp430-gcc\*\bin\msp430-elf-objcopy.exe | Select-Object -First 1).FullName
+$elf = 'firmware/build/release/tuss4470-acquisition-fw-0.2.0.2.elf'
+& $tool -O ihex $elf firmware/build/main.hex
+if ($LASTEXITCODE -ne 0 -or (Get-Content firmware/build/main.hex -First 1) -notmatch '^:..440000') { throw 'Check flash base' }
+& $tool -I ihex -O binary --gap-fill=0xff --pad-to=0x24400 firmware/build/main.hex firmware/build/main.bin
+if ($LASTEXITCODE -ne 0 -or (Get-Item firmware/build/main.bin).Length -ne 131072) { throw 'Check image' }
+Get-FileHash firmware/build/main.bin | Format-List Hash
+scp -i "$HOME\.ssh\tuss4470_jetson_ed25519" firmware/build/main.bin yizhouzhao@172.20.149.177:workspace/TUSS4470_verification/jetson-flash/
+```
+
+保留 Windows 端产生的 SHA-256 作为目标值。
+
+### 实机流程和回退
+
+1. 确认采集任务空闲且 Bridge 无待交付帧，关闭外部 7 V，保留 USB 供电。
+   取得操作者授权后才可操作。只读备份也会暂时停止 MCU 并复位。
+2. 停止 Bridge，保留 Core。以下命令在 Jetson 工具目录执行。将 `FET`
+   设为板载调试器的 16 位序列号。第一次只备份，记录 `BACKUP main SHA256`。
+
+   ```bash
+   docker stop deploy-bridge-1
+   FET='<用本板 MSP_Tools_Driver 的 16 位序列号替换>'
+   bash flash-jetson.sh --confirm-external-vpwr-off "$FET"
+   ```
+
+3. 将 `NEW` 设为 Windows 上已审查镜像的哈希，`OLD` 设为本板已核对的备份哈希。
+   两次确认之间保持外部电源关闭。显式执行一次写入，过程中不要拔 USB 或中断调试会话。
+
+   ```bash
+   bash flash-jetson.sh --confirm-external-vpwr-off "$FET" --program main.bin "$NEW" "$OLD"
+   ```
+
+4. 每次操作的 `before.bin` 和 `log.txt` 存在
+   `~/workspace/TUSS4470_data/firmware/<时间-调试器序列号-随机后缀>/`。
+   仅擦除主闪存，回读比较 131072 字节，成功后经 RST 引脚复位并释放调试器。
+   `VERIFIED`、`CLOSED` 和 `SUCCESS` 只表示读回成功及调试器已关闭。
+   另用 `ls -l /dev/serial/by-id/` 确认应用 CDC 的原始设备 ID。若仅有调试器，
+   保持外部 7 V 关闭，短按 S3 RST 并重新检查。确认调试会话已退出后，才可重插 USB。
+   若调试器也缺失且内核报告设备描述符超时，可换另一组物理口复查。
+   不要因 CDC 未出现直接重复擦写。
+   已经一致的镜像跳过擦写。失败时保持 7 V 关闭并查看日志，不自动重试。
+5. 回退时用原 `before.bin` 作目标，目标哈希用原备份值，当前哈希用新读回的值。
+   回退同样需要断电确认和授权。需要恢复采集时，确认 7 V 已恢复且稳定，
+   按 S3 RST 后执行 `docker start deploy-bridge-1`，再核对 `/api/v1/device`。
+   刷写通过仅证明固件内容一致，发射时序仍需单独的示波器实测。
+
 ## V1.1.3 删除补丁
 
 本版增加网页、REST 和 CLI 删除操作，以及阻止已删记录被旧帧重放恢复的 SQLite
