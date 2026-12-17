@@ -80,7 +80,30 @@ scp -i "$HOME\.ssh\tuss4470_jetson_ed25519" firmware/build/main.bin yizhouzhao@1
    按 S3 RST 后执行 `docker start deploy-bridge-1`，再核对 `/api/v1/device`。
    刷写通过仅证明固件内容一致，发射时序仍需单独的示波器实测。
 
-## V1.1.3 删除补丁
+## V1.1.4 采集修复
+
+[本次补丁](../release/v1.1.4-release-notes.md)包含主机镜像和 MSP430 固件两部分。
+同步 Git 或启动新版容器不会更新板上 Flash。先查实际烧录记录和主闪存 SHA-256。
+若已核对为 [A5 修正版](../adr/0006-adc-dma-timer-trigger.md)，无需重新刷写。
+旧 A0 波形仅可用于传输与存储追溯，不能当作 VOUT 数据。
+
+仅准备镜像时，可在干净的发布标签检出目录执行以下命令，不访问 USB。
+已有同版本镜像时，先核对修订和镜像 ID，避免覆盖已验证的镜像。
+
+```sh
+test "$(git rev-parse HEAD)" = "$(git rev-parse 'v1.1.4^{commit}')" &&
+  test -z "$(git status --porcelain)" &&
+  docker build --platform linux/arm64 --build-arg VERSION=1.1.4 \
+    --build-arg VCS_REF="$(git rev-parse HEAD)" -f deploy/Dockerfile.core \
+    -t tuss4470-acquisition-core:1.1.4 .
+```
+
+实际切换前记录原 Core 和 Bridge 各自的镜像及挂载，结束任务，确认待交付为零，
+停止服务并备份两个持久目录。若须刷写，另按上节执行。满足下文启动前提后再用
+一键启动器更新两项服务，核对容器镜像、设备空闲状态和历史记录。回退主机时按原记录
+分别恢复两项服务的镜像与挂载。固件回退单独处理，旧 A0 镜像不适合声学采集。
+
+## V1.1.3 删除补丁（历史）
 
 本版增加网页、REST 和 CLI 删除操作，以及阻止已删记录被旧帧重放恢复的 SQLite
 兼容性更新。部署前结束采集任务，核对 Bridge 待交付为 0，停止 Core 和 Bridge，
@@ -183,7 +206,7 @@ Bridge 将宿主 `/dev` 以只读方式挂到 `/host-dev`，入口按配置建�
 
 ## Jetson 本机一键启动
 
-启动脚本当前默认选择 `tuss4470-acquisition-core:1.1.3`。启动脚本
+启动脚本当前默认选择 `tuss4470-acquisition-core:1.1.4`。启动脚本
 执行 `up -d --no-build`，不会自动构建，镜像须已存在于 Jetson；更改默认值不会
 替换已有容器，实际镜像以 `docker inspect` 为准。重新执行默认启动器会按正式镜像配置启动，
 可能将试用中的 Core 切到正式版。
@@ -217,7 +240,7 @@ Docker 的 `unless-stopped` 会恢复意外退出或主机重启后的服务；�
 
 ```sh
 USAC_SERIAL_DEVICE='/dev/serial/by-id/usb-Texas_Instruments_MSP430-USB_Example_<本板32位小写十六进制序列号>-if00' \
-USAC_CORE_IMAGE=tuss4470-acquisition-core:1.1.3 \
+USAC_CORE_IMAGE=tuss4470-acquisition-core:1.1.4 \
   docker compose -p deploy -f deploy/compose.jetson.yaml up -d --no-deps --no-build bridge
 ```
 
@@ -226,7 +249,7 @@ USAC_CORE_IMAGE=tuss4470-acquisition-core:1.1.3 \
 需要手动启动时仍可执行：
 
 ```sh
-export USAC_CORE_IMAGE=tuss4470-acquisition-core:1.1.3
+export USAC_CORE_IMAGE=tuss4470-acquisition-core:1.1.4
 export USAC_SERIAL_DEVICE=/dev/serial/by-id/usb-Texas_Instruments_MSP430-USB_Example_<本板32位小写十六进制序列号>-if00
 docker compose -f deploy/compose.jetson.yaml up -d --no-build
 ```
@@ -248,7 +271,7 @@ docker compose -f deploy/compose.jetson.yaml down
 
 ## 仅网页变更：切换与回退
 
-本流程适用于仅改网页交互的兼容升级，例如 V1.1.3 的网页编号。涉及后端、数据库结构、
+以下保留 V1.1.3 网页编号的历史示例，仅适用于网页兼容升级。涉及后端、数据库结构、
 Bridge 或固件时，按相应版本的完整部署流程执行。下列命令使用现场已构建的镜像。
 
 1. **切换前**：结束所有采集任务，确认设备 `NORMAL / IDLE`，无运行计划和待交付帧；

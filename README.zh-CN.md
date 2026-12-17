@@ -9,11 +9,15 @@
 系统边界、启动方式、数据位置，以及每项功能对应的维护代码。协议细节、平台部署、
 发布证据和历史开发记录由文末链接的正式文档分别维护。
 
+**[V1.1.4 重要采集修复](docs/release/v1.1.4-release-notes.md)** 修正 IO2 发射时序和
+VOUT 采样引脚。标准叠装板的旧 A0 记录不能用于声学分析。升级网页或容器不会刷写
+MSP430，请用烧录记录核对 A5 固件镜像。已验证镜像一致的板卡无需重复刷写。
+
 V1.0.1 增加了 Windows 远程拉起 Jetson 和 Jetson 本机一键启动入口；V1.1.0
 增加主机端实验分组。V1.1.1 修复浏览器静态资源混版：JavaScript/CSS URL 使用
 内容哈希，HTML 与静态资源响应要求缓存重新验证。V1.1.2 改用弹窗新建和编辑实验／分组，
 历史记录按实验再按分组查看。V1.1.3 增加实验、分组及单条已保存记录的删除。
-Compose/启动默认镜像为 `tuss4470-acquisition-core:1.1.3`；启动脚本使用 `--no-build`，
+Compose/启动默认镜像为 `tuss4470-acquisition-core:1.1.4`。启动脚本使用 `--no-build`，
 要求目标镜像已预先存在。详见 [V1.1.3 说明](docs/release/v1.1.3-release-notes.md)、
 [历史 V1.1.2 发布说明](docs/release/v1.1.2-release-notes.md)、
 [历史 V1.1.1 发布说明](docs/release/v1.1.1-release-notes.md)、
@@ -31,7 +35,8 @@ V1.1.0 增加**实验数据分组**。固件、线协议和原始采集样本保
 ## 建议的交接阅读顺序
 
 1. 阅读本文档，理解模块边界、组成、运行和数据位置。
-2. 阅读 [V1.1.3 说明](docs/release/v1.1.3-release-notes.md)、
+2. 阅读 [V1.1.4 说明](docs/release/v1.1.4-release-notes.md)、
+   [V1.1.3 说明](docs/release/v1.1.3-release-notes.md)、
    [V1.1.0 历史发布说明](docs/release/v1.1.0-release-notes.md)、
    [V1.0.1 发布说明](docs/release/v1.0.1-release-notes.md)和
    [V1 已知限制](docs/release/v1.0.0-known-limitations.md)，确认当前版本可以
@@ -262,6 +267,7 @@ Jetson 部署在完成整目录备份后执行了可加 SQLite 迁移；7 条既
 - [协议与参数契约](docs/protocol.md)
 - [Windows 部署](docs/deployment/windows.md)
 - [Jetson 部署](docs/deployment/jetson.md)
+- [V1.1.4 说明](docs/release/v1.1.4-release-notes.md)
 - [V1.1.3 说明](docs/release/v1.1.3-release-notes.md)
 - [V1.1.2 发布说明](docs/release/v1.1.2-release-notes.md)
 - [V1.1.1 发布说明](docs/release/v1.1.1-release-notes.md)
