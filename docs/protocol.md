@@ -111,7 +111,7 @@ The simulator enforces the configuration boundary without touching hardware.
 Real supply, VDRV_READY, SPI readback, fault, and Burst gates are enforced by
 the deployed firmware state machine.
 
-The [IO2 timing candidate](adr/0006-adc-dma-timer-trigger.md) also checks the
+The [IO2 timing implementation](adr/0006-adc-dma-timer-trigger.md) also checks the
 available window before starting a capture. For `N = BURST_PULSE` and period
 `P = burst_period_ticks`, `(2048 - pretrigger_count) * sample_interval_ticks`
 must exceed `(N + 1) * P` in modes 0, 1 and 3 to include the closing falling

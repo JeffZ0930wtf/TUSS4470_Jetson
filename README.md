@@ -102,6 +102,13 @@ open a serial port, flash firmware, or produce a Burst.
 
 ## Firmware
 
+Maintain the MCU sources in [firmware/src](firmware/src) and
+[firmware/include](firmware/include), with offline tests in
+[firmware/tests](firmware/tests). Local outputs go under `firmware/build/`.
+Check the [firmware revision and measured results](docs/adr/0006-adc-dma-timer-trigger.md)
+before analyzing older captures. The A0 and A5 builds share an ELF filename.
+The stacked boards route VOUT to A5.
+
 Build the only formal firmware target with:
 
 ```powershell

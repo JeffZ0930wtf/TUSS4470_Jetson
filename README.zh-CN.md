@@ -118,6 +118,11 @@ V1 安装后只提供四个正式命令：
 
 ## 固件构建与刷写
 
+正式源码在本仓库的 [firmware/src](firmware/src) 和 [firmware/include](firmware/include)，
+离线固件测试在 [firmware/tests](firmware/tests)。`firmware/build/` 仅存本地构建产物。
+使用历史数据前，请按[固件修订和实测记录](docs/adr/0006-adc-dma-timer-trigger.md)
+核对烧录镜像。旧版选用 A0，直接叠装的 VOUT 接到 A5，两版的 ELF 文件名相同。
+
 构建唯一正式固件：
 
 ```powershell

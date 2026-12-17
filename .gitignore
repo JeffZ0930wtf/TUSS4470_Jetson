@@ -45,6 +45,7 @@ instrument-exports/
 
 # Editors and OS
 .worktrees/
+.obsidian/
 .idea/
 .vscode/
 .DS_Store

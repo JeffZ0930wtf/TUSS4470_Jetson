@@ -1,4 +1,8 @@
 .git
+.worktrees
+.obsidian
+.bms-*
+archive/local
 .venv
 .tools
 .pytest_cache
